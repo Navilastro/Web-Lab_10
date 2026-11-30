@@ -1,4 +1,5 @@
 import express from 'express';
+import Author from '../models/Author.js';
 import Book, { GENRES } from '../models/Book.js';
 import { handleRouteError } from '../middleware/errorHandler.js';
 
@@ -18,9 +19,24 @@ const ALLOWED_QUERY_KEYS = new Set([
 ]);
 const ALLOWED_SORT_FIELDS = new Set(['title', 'year', 'rating', 'createdAt']);
 const ALLOWED_ORDERS = new Set(['asc', 'desc']);
+const UPDATABLE_BOOK_FIELDS = ['title', 'author', 'year', 'genre', 'read', 'rating', 'tags'];
 
 function isValidObjectId(id) {
   return typeof id === 'string' && OBJECT_ID_REGEX.test(id);
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stripProtectedFields(body) {
+  const copy = { ...body };
+  delete copy.id;
+  delete copy._id;
+  delete copy.__v;
+  delete copy.createdAt;
+  delete copy.updatedAt;
+  return copy;
 }
 
 function escapeRegex(text) {
@@ -33,6 +49,36 @@ function parsePositiveInt(raw) {
   }
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function validateTagsInput(tags) {
+  if (tags === undefined) {
+    return null;
+  }
+  if (!Array.isArray(tags) || !tags.every((item) => typeof item === 'string')) {
+    return 'Tags must be an array of strings';
+  }
+  return null;
+}
+
+async function ensureAuthorExists(authorId) {
+  if (!isValidObjectId(String(authorId || ''))) {
+    return false;
+  }
+  const exists = await Author.exists({ _id: authorId });
+  return Boolean(exists);
+}
+
+async function hasDuplicateBook(authorId, title, excludeBookId = null) {
+  const query = {
+    author: authorId,
+    title: { $regex: `^${escapeRegex(title)}$`, $options: 'i' }
+  };
+  if (excludeBookId) {
+    query._id = { $ne: excludeBookId };
+  }
+  const existing = await Book.findOne(query);
+  return Boolean(existing);
 }
 
 router.get('/', async (req, res, next) => {
@@ -143,6 +189,174 @@ router.get('/:id', async (req, res, next) => {
     }
 
     return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+router.post('/', async (req, res, next) => {
+  try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object' });
+    }
+
+    const payload = stripProtectedFields(req.body);
+    const tagsError = validateTagsInput(payload.tags);
+    if (tagsError) {
+      return res.status(400).json({ error: 'Validation failed', details: [tagsError] });
+    }
+
+    if (payload.author !== undefined && payload.author !== null && !isValidObjectId(String(payload.author))) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Invalid author id'] });
+    }
+
+    const book = new Book(payload);
+    await book.validate();
+
+    const authorExists = await ensureAuthorExists(book.author);
+    if (!authorExists) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Author does not exist'] });
+    }
+
+    if (await hasDuplicateBook(book.author, book.title)) {
+      return res.status(409).json({ error: 'A book with this title already exists for this author' });
+    }
+
+    await book.save();
+    await book.populate('author');
+
+    return res.status(201).location(`/api/books/${book.id}`).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+router.put('/:id', async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book id' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object' });
+    }
+
+    const book = await Book.findById(req.params.id);
+    if (!book) {
+      return res.status(404).json({ error: 'Book not found' });
+    }
+
+    const payload = stripProtectedFields(req.body);
+    const tagsError = validateTagsInput(payload.tags);
+    if (tagsError) {
+      return res.status(400).json({ error: 'Validation failed', details: [tagsError] });
+    }
+
+    if (payload.author !== undefined && payload.author !== null && !isValidObjectId(String(payload.author))) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Invalid author id'] });
+    }
+
+    book.title = payload.title;
+    book.author = payload.author;
+    book.year = payload.year;
+    book.genre = payload.genre !== undefined ? payload.genre : 'other';
+    book.read = payload.read !== undefined ? payload.read : false;
+    book.rating = payload.rating !== undefined ? payload.rating : null;
+    book.tags = payload.tags !== undefined ? payload.tags : [];
+    book.markModified('rating');
+
+    await book.validate();
+
+    const authorExists = await ensureAuthorExists(book.author);
+    if (!authorExists) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Author does not exist'] });
+    }
+
+    if (await hasDuplicateBook(book.author, book.title, book._id)) {
+      return res.status(409).json({ error: 'A book with this title already exists for this author' });
+    }
+
+    await book.save();
+    await book.populate('author');
+
+    return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+router.patch('/:id', async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book id' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object' });
+    }
+
+    const book = await Book.findById(req.params.id);
+    if (!book) {
+      return res.status(404).json({ error: 'Book not found' });
+    }
+
+    const payload = stripProtectedFields(req.body);
+    const tagsError = validateTagsInput(payload.tags);
+    if (tagsError) {
+      return res.status(400).json({ error: 'Validation failed', details: [tagsError] });
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(payload, 'author') &&
+      payload.author !== null &&
+      !isValidObjectId(String(payload.author))
+    ) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Invalid author id'] });
+    }
+
+    for (const field of UPDATABLE_BOOK_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(payload, field)) {
+        book[field] = payload[field];
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(payload, 'read')) {
+      book.markModified('rating');
+    }
+
+    await book.validate();
+
+    const authorExists = await ensureAuthorExists(book.author);
+    if (!authorExists) {
+      return res.status(400).json({ error: 'Validation failed', details: ['Author does not exist'] });
+    }
+
+    if (await hasDuplicateBook(book.author, book.title, book._id)) {
+      return res.status(409).json({ error: 'A book with this title already exists for this author' });
+    }
+
+    await book.save();
+    await book.populate('author');
+
+    return res.status(200).json(book);
+  } catch (err) {
+    return handleRouteError(err, res, next);
+  }
+});
+
+router.delete('/:id', async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid book id' });
+    }
+
+    const book = await Book.findById(req.params.id);
+    if (!book) {
+      return res.status(404).json({ error: 'Book not found' });
+    }
+
+    await book.deleteOne();
+    return res.status(204).end();
   } catch (err) {
     return handleRouteError(err, res, next);
   }
