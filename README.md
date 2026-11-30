@@ -1,60 +1,69 @@
 # Assignment 10: Reading List with MongoDB and Mongoose
 
-In this lab, I moved my Reading List application from in-memory arrays to a real MongoDB database using Mongoose. I also added an `Author` collection, connected books to authors by reference, added tag support and pagination, and ran the database locally with Docker Compose.
+In this lab, I moved my Reading List application from in-memory data to a real MongoDB database using Mongoose. I also added an `Author` collection, connected books to authors by reference, added tag support and pagination, and ran the database locally with Docker Compose.
 
 ## 1. How to Install and Run
 
 ### Prerequisites
-- Node.js (current LTS version)
+- Node.js (with native `--env-file=.env` and `--watch` support)
 - Docker Desktop (or Docker Engine with Docker Compose)
 
 ### Environment Variables
-Before running the server and the client, create `.env` files from the example files.
+Before running the server, create `server/.env` from `server/.env.example`:
 
-**Server (`server/.env`):**
-Copy `server/.env.example` to `server/.env` and set the values:
 ```env
 PORT=3000
 CLIENT_ORIGIN=http://localhost:5173
 MONGODB_URI=mongodb://127.0.0.1:27017/readinglist
 ```
 
-**Client (`client/.env`):**
-Copy `client/.env.example` to `client/.env` and set the API URL:
-```env
-VITE_API_URL=http://localhost:3000/api
-```
+On the client side, `client/src/api/http.js` defaults to `http://localhost:3000/api` (and optionally reads `VITE_API_URL` if set).
 
 ### Starting the Database
-From the repository root folder, start the MongoDB container in the background:
-```bash
+From the repository root folder, start the MongoDB 8 container in the background:
+
+```powershell
 docker compose up -d
 ```
-MongoDB runs on `127.0.0.1:27017` and saves data in a named Docker volume.
+
+MongoDB binds only to `127.0.0.1:27017` and stores data in the named Docker volume `mongo_data` defined in `compose.yaml` (if a tool references `docker-compose.yaml`, `compose.yaml` is the standard Docker Compose v2 filename).
 
 ### Installing Dependencies and Seeding the Database
 Open a terminal in the `server/` folder:
-```bash
+
+```powershell
 cd server
+Copy-Item .env.example .env
 npm install
 npm run seed
 ```
-The seed script clears both collections and inserts sample authors and books. It can be run multiple times safely and closes the database connection when it finishes.
+
+The seed script clears both collections, inserts 5 authors and 9 books across 5 genres, and closes the database connection when it finishes. It is safe to run repeatedly.
 
 ### Running the Server
 In the `server/` folder:
-```bash
+
+```powershell
+npm start
+```
+
+Or with automatic reload during development:
+
+```powershell
 npm run dev
 ```
-The Express server connects to MongoDB first, builds the schema indexes, and starts listening on `http://localhost:3000`.
+
+The Express 5 server connects to MongoDB first, waits for `Author.init()` and `Book.init()` indexes to be ready, and listens on `http://localhost:3000`.
 
 ### Running the Client
 Open another terminal in the `client/` folder:
-```bash
+
+```powershell
 cd client
 npm install
 npm run dev
 ```
+
 The React + Vite application starts on `http://localhost:5173`.
 
 ---
@@ -62,31 +71,47 @@ The React + Vite application starts on `http://localhost:5173`.
 ## 2. File Organization
 
 ```text
-/assignment10
+lab10/
 ├── compose.yaml
+├── .gitignore
+├── README.md
 ├── server/
-│   ├── models/
-│   │   ├── Author.js
-│   │   └── Book.js
-│   ├── server.js
-│   ├── seed.js
 │   ├── .env.example
 │   ├── package.json
-│   └── package-lock.json
-├── client/
-│   ├── src/
-│   │   ├── api/
-│   │   │   ├── request.js
-│   │   │   ├── books.js
-│   │   │   └── authors.js
-│   │   ├── components/
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── .env.example
-│   ├── index.html
-│   └── package.json
-├── .gitignore
-└── README.md
+│   └── src/
+│       ├── index.js
+│       ├── app.js
+│       ├── db.js
+│       ├── seed.js
+│       ├── middleware/
+│       │   └── errorHandler.js
+│       ├── models/
+│       │   ├── toJSON.js
+│       │   ├── Author.js
+│       │   └── Book.js
+│       └── routes/
+│           ├── authors.js
+│           ├── books.js
+│           └── stats.js
+└── client/
+    ├── index.html
+    ├── package.json
+    ├── vite.config.js
+    └── src/
+        ├── main.jsx
+        ├── App.jsx
+        ├── styles.css
+        ├── api/
+        │   ├── http.js
+        │   ├── authors.js
+        │   └── books.js
+        └── components/
+            ├── StatsBar.jsx
+            ├── AuthorPanel.jsx
+            ├── FilterBar.jsx
+            ├── BookList.jsx
+            ├── BookForm.jsx
+            └── Pagination.jsx
 ```
 
 ---
@@ -97,280 +122,347 @@ The React + Vite application starts on `http://localhost:5173`.
 
 #### 1. `200` List with combined query parameters and `X-Total-Count`
 Command:
-```bash
-curl --include "http://localhost:3000/api/books?genre=fiction&read=true&sort=rating&order=desc&limit=5&page=1"
+```powershell
+curl.exe -s --include "http://localhost:3000/api/books?genre=fiction&read=true&sort=rating&order=desc&limit=5&page=1"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
 Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 X-Total-Count: 2
 Content-Type: application/json; charset=utf-8
+Content-Length: 774
+ETag: W/"306-KZyRyYNm0dxbqYGtSfq9xQnTe7E"
+Date: Mon, 30 Nov 2026 20:39:05 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-[
-  {
-    "id": "674a1b2c3d4e5f6a7b8c9d11",
-    "title": "Dune",
-    "author": {
-      "id": "674a1b2c3d4e5f6a7b8c9d01",
-      "name": "Frank Herbert"
-    },
-    "year": 1965,
-    "genre": "fiction",
-    "read": true,
-    "rating": 5,
-    "tags": ["sci-fi", "classic"],
-    "createdAt": "2026-11-30T18:10:00.000Z",
-    "updatedAt": "2026-11-30T18:10:00.000Z"
-  }
-]
+[{"title":"The Left Hand of Darkness","author":{"name":"Ursula K. Le Guin","born":1929,"createdAt":"2026-11-30T20:36:41.611Z","updatedAt":"2026-11-30T20:36:41.611Z","id":"6b0dde59886867034019c8d9"},"year":1969,"genre":"fiction","read":true,"rating":5,"tags":["sci-fi","hugo","winter"],"createdAt":"2026-11-30T20:36:41.625Z","updatedAt":"2026-11-30T20:36:41.625Z","id":"6b0dde59886867034019c8e0"},{"title":"Foundation","author":{"name":"Isaac Asimov","born":1920,"createdAt":"2026-11-30T20:36:41.613Z","updatedAt":"2026-11-30T20:36:41.613Z","id":"6b0dde59886867034019c8db"},"year":1951,"genre":"fiction","read":true,"rating":4,"tags":["sci-fi","empire","classic"],"createdAt":"2026-11-30T20:36:41.625Z","updatedAt":"2026-11-30T20:36:41.625Z","id":"6b0dde59886867034019c8e3"}]
 ```
 
 #### 2. `200` Single book with populated author
 Command:
-```bash
-curl --include "http://localhost:3000/api/books/674a1b2c3d4e5f6a7b8c9d11"
+```powershell
+curl.exe -s --include "http://localhost:3000/api/books/6b0dde59886867034019c8df"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 396
+ETag: W/"18c-S7F7yrAg6RKBZ6KkP8sxL55kPmQ"
+Date: Mon, 30 Nov 2026 20:39:05 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "id": "674a1b2c3d4e5f6a7b8c9d11",
-  "title": "Dune",
-  "author": {
-    "id": "674a1b2c3d4e5f6a7b8c9d01",
-    "name": "Frank Herbert"
-  },
-  "year": 1965,
-  "genre": "fiction",
-  "read": true,
-  "rating": 5,
-  "tags": ["sci-fi", "classic"],
-  "createdAt": "2026-11-30T18:10:00.000Z",
-  "updatedAt": "2026-11-30T18:10:00.000Z"
-}
+{"title":"A Wizard of Earthsea","author":{"name":"Ursula K. Le Guin","born":1929,"createdAt":"2026-11-30T20:36:41.611Z","updatedAt":"2026-11-30T20:36:41.611Z","id":"6b0dde59886867034019c8d9"},"year":1968,"genre":"fantasy","read":true,"rating":5,"tags":["magic","classic","archipelago"],"createdAt":"2026-11-30T20:36:41.625Z","updatedAt":"2026-11-30T20:36:41.625Z","id":"6b0dde59886867034019c8df"}
 ```
 
-#### 3. `201` Create a new book with `Location` header
+#### 3. `201` Create a new book with `Location` header and normalized tags
 Command:
-```bash
-curl --include -X POST "http://localhost:3000/api/books" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Children of Dune","author":"674a1b2c3d4e5f6a7b8c9d01","year":1976,"genre":"fiction","read":false,"tags":["sequel"]}'
+```powershell
+curl.exe -s --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"Pale Blue Dot\",\"author\":\"6b0dde59886867034019c8da\",\"year\":1994,\"genre\":\"science\",\"read\":false,\"tags\":[\"SPACE\",\"  astronomy \"]}"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 201 Created
-Location: /api/books/674a1b2c3d4e5f6a7b8c9d22
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/books/6b0ddee995a0846e20e709c0
 Content-Type: application/json; charset=utf-8
+Content-Length: 374
+ETag: W/"176-ee6nwvI5r6tCdqiAnH0jPpba/Ug"
+Date: Mon, 30 Nov 2026 20:39:05 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "id": "674a1b2c3d4e5f6a7b8c9d22",
-  "title": "Children of Dune",
-  "author": {
-    "id": "674a1b2c3d4e5f6a7b8c9d01",
-    "name": "Frank Herbert"
-  },
-  "year": 1976,
-  "genre": "fiction",
-  "read": false,
-  "rating": null,
-  "tags": ["sequel"],
-  "createdAt": "2026-11-30T18:15:00.000Z",
-  "updatedAt": "2026-11-30T18:15:00.000Z"
-}
+{"title":"Pale Blue Dot","author":{"name":"Carl Sagan","born":1934,"createdAt":"2026-11-30T20:36:41.613Z","updatedAt":"2026-11-30T20:36:41.613Z","id":"6b0dde59886867034019c8da"},"year":1994,"genre":"science","read":false,"rating":null,"tags":["space","astronomy"],"createdAt":"2026-11-30T20:39:05.803Z","updatedAt":"2026-11-30T20:39:05.803Z","id":"6b0ddee995a0846e20e709c0"}
 ```
 
 #### 4. `400` Validation error with `details` array
 Command:
-```bash
-curl --include -X POST "http://localhost:3000/api/books" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"","year":500}'
+```powershell
+curl.exe -s --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"\",\"year\":500}"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 116
+ETag: W/"74-rxIxhSnSqSZGHOphCxtSB2nPxwk"
+Date: Mon, 30 Nov 2026 20:39:05 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Validation failed",
-  "details": [
-    "Path `title` is required.",
-    "Path `author` is required.",
-    "Path `year` (500) is less than minimum allowed value (1000)."
-  ]
-}
+{"error":"Validation failed","details":["Author is required","Book title is required","Year must be at least 1000"]}
 ```
 
 #### 5. `400` Rating sent for a book that is not read
 Command:
-```bash
-curl --include -X POST "http://localhost:3000/api/books" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Unread Book","author":"674a1b2c3d4e5f6a7b8c9d01","year":2020,"read":false,"rating":4}'
+```powershell
+curl.exe -s --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"Unread Rated\",\"author\":\"6b0dde59886867034019c8da\",\"year\":2020,\"read\":false,\"rating\":4}"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 84
+ETag: W/"54-rfTvojZ+qRZKmTwoeGc3cQWpHpQ"
+Date: Mon, 30 Nov 2026 20:39:05 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Validation failed",
-  "details": [
-    "Rating can only be set when the book is marked as read."
-  ]
-}
+{"error":"Validation failed","details":["Rating is only allowed when read is true"]}
 ```
 
 #### 6. `400` Malformed ID and `404` Well-formed ID that does not exist
 Command (malformed):
-```bash
-curl --include "http://localhost:3000/api/books/not-a-valid-id"
+```powershell
+curl.exe -s --include "http://localhost:3000/api/books/not-a-valid-id"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 27
+ETag: W/"1b-goxCJhkaRe4RNY94h7BDI5WMAnE"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Invalid ID format"
-}
+{"error":"Invalid book id"}
 ```
 
 Command (not found):
-```bash
-curl --include "http://localhost:3000/api/books/000000000000000000000000"
+```powershell
+curl.exe -s --include "http://localhost:3000/api/books/000000000000000000000000"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Book not found"
-}
+{"error":"Book not found"}
 ```
 
 #### 7. `400` Book with an author ID that does not exist
 Command:
-```bash
-curl --include -X POST "http://localhost:3000/api/books" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Ghost Author Book","author":"000000000000000000000000","year":2021}'
+```powershell
+curl.exe -s --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"Ghost Author Book\",\"author\":\"000000000000000000000000\",\"year\":2021}"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 65
+ETag: W/"41-r79dySe7iCVqpV8Ok11EgH53RM0"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Author does not exist"
-}
+{"error":"Validation failed","details":["Author does not exist"]}
 ```
 
 #### 8. `409` Duplicate book (same title and author, case-insensitive)
 Command:
-```bash
-curl --include -X POST "http://localhost:3000/api/books" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"dune","author":"674a1b2c3d4e5f6a7b8c9d01","year":1965}'
+```powershell
+curl.exe -s --include -X POST "http://localhost:3000/api/books" -H "Content-Type: application/json" -d "{\"title\":\"pale blue dot\",\"author\":\"6b0dde59886867034019c8da\",\"year\":1994}"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 65
+ETag: W/"41-ekqDV7kSdjoB6SJrN9YVFbwSX1U"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "This author already has a book with the same title"
-}
+{"error":"A book with this title already exists for this author"}
 ```
 
 #### 9. `409` Deleting an author who still has books
 Command:
-```bash
-curl --include -X DELETE "http://localhost:3000/api/authors/674a1b2c3d4e5f6a7b8c9d01"
+```powershell
+curl.exe -s --include -X DELETE "http://localhost:3000/api/authors/6b0dde59886867034019c8da"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 52
+ETag: W/"34-sA2rfV9J/iAqtLgMqzA+u0nAru8"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Cannot delete an author who still has books"
-}
+{"error":"Cannot delete author with existing books"}
 ```
 
-#### 10. `204` Delete a book, followed by `404` when repeated
+#### 10. `200` Partial update with `PATCH` and full replace with `PUT`
+Command (`PATCH` setting `read: true` and `rating: 5`):
+```powershell
+curl.exe -s --include -X PATCH "http://localhost:3000/api/books/6b0ddee995a0846e20e709c0" -H "Content-Type: application/json" -d "{\"read\":true,\"rating\":5}"
+```
+Output:
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 370
+ETag: W/"172-rf/J/scz2YK3RYZ+q/SOftZ8h/A"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"title":"Pale Blue Dot","author":{"name":"Carl Sagan","born":1934,"createdAt":"2026-11-30T20:36:41.613Z","updatedAt":"2026-11-30T20:36:41.613Z","id":"6b0dde59886867034019c8da"},"year":1994,"genre":"science","read":true,"rating":5,"tags":["space","astronomy"],"createdAt":"2026-11-30T20:39:05.803Z","updatedAt":"2026-11-30T20:39:06.348Z","id":"6b0ddee995a0846e20e709c0"}
+```
+
+Command (`PUT` omitting `tags`, resetting it to `[]`):
+```powershell
+curl.exe -s --include -X PUT "http://localhost:3000/api/books/6b0ddee995a0846e20e709c0" -H "Content-Type: application/json" -d "{\"title\":\"Pale Blue Dot\",\"author\":\"6b0dde59886867034019c8da\",\"year\":1994,\"genre\":\"science\",\"read\":true,\"rating\":5}"
+```
+Output:
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 351
+ETag: W/"15f-KIAMwVv8f5ySVQjy8FWnKOuxyKw"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"title":"Pale Blue Dot","author":{"name":"Carl Sagan","born":1934,"createdAt":"2026-11-30T20:36:41.613Z","updatedAt":"2026-11-30T20:36:41.613Z","id":"6b0dde59886867034019c8da"},"year":1994,"genre":"science","read":true,"rating":5,"tags":[],"createdAt":"2026-11-30T20:39:05.803Z","updatedAt":"2026-11-30T20:39:06.391Z","id":"6b0ddee995a0846e20e709c0"}
+```
+
+#### 11. `204` Delete a book, followed by `404` when repeated
 Command (first delete):
-```bash
-curl --include -X DELETE "http://localhost:3000/api/books/674a1b2c3d4e5f6a7b8c9d22"
+```powershell
+curl.exe -s --include -X DELETE "http://localhost:3000/api/books/6b0ddee995a0846e20e709c0"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 204 No Content
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 ```
 
 Command (second delete):
-```bash
-curl --include -X DELETE "http://localhost:3000/api/books/674a1b2c3d4e5f6a7b8c9d22"
+```powershell
+curl.exe -s --include -X DELETE "http://localhost:3000/api/books/6b0ddee995a0846e20e709c0"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "error": "Book not found"
-}
+{"error":"Book not found"}
 ```
 
-#### 11. `GET /api/stats` before and after a change
-Command (before adding a rated book):
-```bash
-curl --include "http://localhost:3000/api/stats"
+#### 12. `GET /api/stats` before and after deleting the added book
+Command (before delete, 10 books including *Pale Blue Dot* rated 5):
+```powershell
+curl.exe -s --include "http://localhost:3000/api/stats"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 129
+ETag: W/"81-7hejI+8LwfXcfqlRRgAY0MwlGPE"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "total": 8,
-  "read": 5,
-  "unread": 3,
-  "averageRating": 4.2,
-  "byGenre": {
-    "fiction": 3,
-    "fantasy": 3,
-    "science": 2
-  }
-}
+{"total":10,"read":6,"unread":4,"averageRating":4.67,"byGenre":{"fantasy":1,"fiction":4,"science":3,"history":1,"non-fiction":1}}
 ```
 
-Command (after adding a new read book with rating 5 in `history`):
-```bash
-curl --include "http://localhost:3000/api/stats"
+Command (after delete, back to 9 seeded books):
+```powershell
+curl.exe -s --include "http://localhost:3000/api/stats"
 ```
-Expected Output:
+Output:
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Type: application/json; charset=utf-8
+Content-Length: 127
+ETag: W/"7f-/IGD605Sk3DjawsL8lTQaNHzrXQ"
+Date: Mon, 30 Nov 2026 20:39:06 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{
-  "total": 9,
-  "read": 6,
-  "unread": 3,
-  "averageRating": 4.33,
-  "byGenre": {
-    "fiction": 3,
-    "fantasy": 3,
-    "science": 2,
-    "history": 1
-  }
-}
+{"total":9,"read":5,"unread":4,"averageRating":4.6,"byGenre":{"fantasy":1,"fiction":4,"science":2,"history":1,"non-fiction":1}}
 ```
 
 ---
@@ -378,102 +470,125 @@ Content-Type: application/json; charset=utf-8
 ### Database Inspection with `mongosh`
 
 Command run inside the MongoDB container:
-```bash
-docker compose exec mongodb mongosh readinglist
+```powershell
+docker compose exec mongo mongosh readinglist --quiet --eval "printjson(db.books.findOne()); printjson(db.authors.findOne()); printjson(db.books.getIndexes());"
 ```
 
 #### `db.books.findOne()`
 ```javascript
 {
-  _id: ObjectId('674a1b2c3d4e5f6a7b8c9d11'),
-  title: 'Dune',
-  author: ObjectId('674a1b2c3d4e5f6a7b8c9d01'),
-  year: 1965,
-  genre: 'fiction',
+  _id: ObjectId('6b0dde59886867034019c8df'),
+  title: 'A Wizard of Earthsea',
+  author: ObjectId('6b0dde59886867034019c8d9'),
+  year: 1968,
+  genre: 'fantasy',
   read: true,
   rating: 5,
-  tags: [ 'sci-fi', 'classic' ],
-  createdAt: ISODate('2026-11-30T18:10:00.000Z'),
-  updatedAt: ISODate('2026-11-30T18:10:00.000Z'),
-  __v: 0
+  tags: [
+    'magic',
+    'classic',
+    'archipelago'
+  ],
+  __v: 0,
+  createdAt: ISODate('2026-11-30T20:36:41.625Z'),
+  updatedAt: ISODate('2026-11-30T20:36:41.625Z')
 }
 ```
-**Explanation:** In MongoDB, the book document stores the raw `_id`, `__v`, and the `author` field as an `ObjectId` reference instead of the full author object. Mongoose converts `_id` to `id` and populates `author` only when sending JSON responses from the API.
+**Explanation:** Inside MongoDB, the book document stores the BSON `_id`, Mongoose's `__v`, automatic `createdAt`/`updatedAt` timestamps, embedded `tags`, and the `author` field as an `ObjectId` reference rather than a nested author object. When the API sends JSON, our shared `toJSON` transform renames `_id` to string `id` and removes `_id` and `__v`.
 
 #### `db.authors.findOne()`
 ```javascript
 {
-  _id: ObjectId('674a1b2c3d4e5f6a7b8c9d01'),
-  name: 'Frank Herbert',
-  born: 1920,
-  createdAt: ISODate('2026-11-30T18:10:00.000Z'),
-  updatedAt: ISODate('2026-11-30T18:10:00.000Z'),
-  __v: 0
+  _id: ObjectId('6b0dde59886867034019c8d9'),
+  name: 'Ursula K. Le Guin',
+  born: 1929,
+  __v: 0,
+  createdAt: ISODate('2026-11-30T20:36:41.611Z'),
+  updatedAt: ISODate('2026-11-30T20:36:41.611Z')
 }
 ```
-**Explanation:** The author document is stored in its own `authors` collection with `name`, optional `born` year, and automatic timestamps.
+**Explanation:** Authors are stored in their own `authors` collection with `_id`, `name`, optional `born`, `__v`, and timestamps.
 
 #### `db.books.getIndexes()`
 ```javascript
 [
-  { v: 2, key: { _id: 1 }, name: '_id_' },
   {
     v: 2,
-    key: { title: 1, author: 1 },
-    name: 'title_1_author_1',
+    key: {
+      _id: 1
+    },
+    name: '_id_'
+  },
+  {
+    v: 2,
+    key: {
+      author: 1,
+      title: 1
+    },
+    name: 'author_1_title_1',
+    background: true,
     unique: true,
-    collation: { locale: 'en', strength: 2 }
+    collation: {
+      locale: 'en',
+      caseLevel: false,
+      caseFirst: 'off',
+      strength: 2,
+      numericOrdering: false,
+      alternate: 'non-ignorable',
+      maxVariable: 'punct',
+      normalization: false,
+      backwards: false,
+      version: '57.1'
+    }
   }
 ]
 ```
-**Explanation:** Besides the default `_id_` index, MongoDB has a compound unique index on `title` and `author` with case-insensitive collation (`strength: 2`), which prevents duplicate books for the same author regardless of letter case.
+**Explanation:** Besides the default `_id_` primary index, MongoDB created the compound unique index `author_1_title_1` with `{ locale: 'en', strength: 2 }` collation, which enforces case-insensitive uniqueness of `title` per `author` in the database.
 
 ---
 
 ## 4. Sorting Behavior for Unrated Books
 
-When sorting books by `rating` (`?sort=rating&order=asc` or `?sort=rating&order=desc`), books without a rating have `rating: null` in MongoDB. In MongoDB's BSON comparison order, `null` is treated as smaller than numbers (`1` to `5`). Because of this, unrated books (`null`) appear **first** when `order=asc` and **last** when `order=desc`.
+When sorting books by `rating` (`?sort=rating&order=asc` or `?sort=rating&order=desc`), books without a rating have `rating: null` in MongoDB. In MongoDB's BSON comparison order, `null` is smaller than numbers (`1` to `5`). Because of this, unrated books (`null`) appear **first** when `order=asc` and **last** when `order=desc`.
 
 ---
 
 ## 5. Reasoning Questions
 
 1. **Persistence:**
-   When I restarted only the Node server, all books and authors stayed in the database because MongoDB runs in a separate Docker container. When I ran `docker compose down` followed by `docker compose up -d`, the data was still there because the named volume defined under `volumes:` in `compose.yaml` keeps the `/data/db` files even when the container is removed. However, when I ran `docker compose down -v`, the `-v` flag deleted the named volume too, so the database started completely empty on the next `docker compose up -d`.
+   When I restarted only the Node server, all books and authors stayed in the database because MongoDB runs inside its own Docker container. When I stopped and started the container again with `docker compose down` and `docker compose up -d`, the data was still there because the named volume `mongo_data` in `compose.yaml` saves `/data/db` even after the container is removed. Only `docker compose down -v` deletes the volume too, which makes the database start empty again.
 
 2. **Unique Index Errors:**
-   When I tried to create the same book twice, Mongoose threw a `MongoServerError` with error code `11000` (duplicate key error). `unique: true` is not a Mongoose validator; it tells MongoDB to create a unique index in the database, so validation happens inside MongoDB during the write operation rather than in JavaScript beforehand. My error-translation helper checks for `err.code === 11000` and converts it into an HTTP `409 Conflict` JSON response.
+   When I tried to add the same book twice for the same author, MongoDB threw an error with code `11000` (duplicate key error). I learned that `unique: true` is not a normal Mongoose validator; it creates a unique index inside MongoDB, so the database checks it during the write operation. In `server/src/middleware/errorHandler.js`, `handleRouteError` catches `err?.code === 11000` and returns `409 Conflict`.
 
 3. **Update Validators:**
-   When I updated a book's `year` to a future year using `findByIdAndUpdate` without options, MongoDB accepted the invalid year because update queries skip schema validators by default. When I added `{ runValidators: true }`, Mongoose checked the `year` field rule, but single-field update validators still do not have full access to the whole document state (such as checking `read` and `rating` together). Using `findById` -> modifying the fields -> `await book.save()` runs full document validation across all fields, which guarantees the `rating` rule works for `PATCH` and `PUT`.
+   Methods like `findByIdAndUpdate` skip Mongoose schema validators by default, and even with `{ runValidators: true }`, single-field updates do not have full access to the rest of the document (`this`). Because our `Book.js` schema checks `this.read === true` when validating `rating`, I used `findById` -> change fields -> `book.markModified('rating')` -> `await book.save()` in both `PATCH` and `PUT`. This way, full validation runs across all fields every time.
 
 4. **Not Found vs. Invalid ID:**
-   A malformed ID (like `12345`) is not a valid 24-character hex `ObjectId`, whereas a well-formed ID (like `000000000000000000000000`) has the right format but does not match any document in the collection. For a malformed ID, Mongoose throws a `CastError` (or `isValidObjectId` returns `false`), so the API returns `400 Bad Request`. For a valid ID that matches nothing, Mongoose returns `null`, and the API answers with `404 Not Found`.
+   A badly formatted ID like `not-a-valid-id` is not a valid 24-character hex `ObjectId`, whereas `000000000000000000000000` has the right format but does not match any record in MongoDB. For a malformed ID, our routes return `400 Bad Request` (`Invalid book id` or `CastError` in `handleRouteError`). For a valid ID that does not exist, `findById` returns `null`, so the server responds with `404 Not Found`.
 
 5. **Embedding vs. Referencing:**
-   Tags are simple short strings that belong only to one book and do not have their own properties or lifecycle, so embedding them as an array inside `Book` is fast and simple. Authors have their own fields (`name`, `born`), can be shared across many books, and need to be managed independently, so referencing them by `ObjectId` avoids repeating author data. If tags later needed descriptions, colors, or global statistics across the whole app, I would change tags into a separate `Tag` collection and reference them instead.
+   Tags are just short lowercase strings (maximum 5 per book) that belong only to one book, so storing them directly inside the `Book` document keeps things simple and fast. Authors have their own fields (`name` and `born`) and can have many books, so referencing `Author` by `ObjectId` avoids copying the same author data into every book. If tags later needed extra fields like descriptions or colors, I would create a separate `Tag` collection and reference it by `ObjectId` instead.
 
 6. **Referential Integrity and `populate`:**
-   When I temporarily removed my delete check and deleted an author who still had books, requesting one of those books returned `author: null` because MongoDB does not enforce foreign key constraints automatically. When `populate('author')` runs on a list of ten books, Mongoose does not send ten separate queries; it collects the unique author IDs from those books and sends **one** extra query (`Author.find({ _id: { $in: [...] } })`), making **2 queries total** (1 for books, 1 for authors).
+   MongoDB does not stop you from deleting a document that another collection points to, so if an author were deleted while books still referenced their `ObjectId`, `.populate('author')` would return `author: null` for those books. To prevent this, `DELETE /api/authors/:id` checks `Book.countDocuments({ author: author._id })` first and returns `409 Conflict` if any books exist. Also, when `.populate('author')` runs on 10 books, Mongoose does not send 10 separate queries; it collects the unique author IDs and makes one `$in` query, so it only runs **2 queries total** (1 for books, 1 for authors).
 
 7. **Secrets and Configuration:**
-   The MongoDB connection string is stored in `server/.env` (with a local placeholder in `server/.env.example`, and a fallback default in `server.js`). Only `server/.env.example` and `server.js` are committed to Git, while `server/.env` is listed in `.gitignore` so real credentials are never pushed. A classmate or hosting provider can change the database URL by creating their own `server/.env` file or setting the `MONGODB_URI` environment variable without editing any source code.
+   `MONGODB_URI`, `PORT`, and `CLIENT_ORIGIN` are kept in `server/.env` and loaded with Node's `--env-file=.env` flag, with local defaults in `db.js`, `app.js`, and `index.js`. Only `server/.env.example` with placeholder values is committed to Git, while `.env` is ignored by `.gitignore` so real passwords or URLs are never pushed. Another student or hosting service can set their own `MONGODB_URI` or `PORT` in `.env` without changing any source code.
 
 ---
 
 ## 6. Self-Study Notes
 
-- **Case-insensitive unique index:** I learned from the Mongoose index documentation that adding `{ collation: { locale: 'en', strength: 2 } }` to `bookSchema.index({ title: 1, author: 1 }, { unique: true, ... })` makes MongoDB compare strings without case sensitivity. To test it, I inserted `"Dune"` and then tried inserting `"dune"` for the same author, which triggered error `11000`.
-- **Statistics with `$group` aggregation:** Instead of loading every book into JavaScript memory with `Book.find()`, I used `Book.aggregate()` with `$facet` and `$group` so MongoDB calculates `total`, `read`, `unread`, `averageRating`, and `byGenre` directly in the database.
-- **`mongoose.isValidObjectId` vs `mongoose.isObjectIdOrHexString`:** `isValidObjectId` returns `true` for any value Mongoose can cast to an `ObjectId` (including a 12-byte string or an actual `ObjectId` instance), while `isObjectIdOrHexString` checks specifically for an `ObjectId` instance or a 24-character hex string. Using `isObjectIdOrHexString` is safer for URL parameters so a random 12-character string like `"helloworld12"` is rejected with `400`.
-- **Mongoose query logging:** Enabling `mongoose.set('debug', true)` prints every query sent to MongoDB in the terminal. This confirmed that `populate('author')` batches author lookups into a single `$in` query rather than N+1 queries.
-- **Effect of `lean()` on `toJSON`:** Calling `.lean()` returns plain JavaScript objects instead of Mongoose documents, which skips the schema's `toJSON` transform and leaves `_id` and `__v` in the result. Avoiding `.lean()` on API responses keeps `id` formatting consistent.
-- **Reading MongoDB logs:** Running `docker compose logs mongodb` shows the container's startup messages, incoming connections, and index creation logs, which helped confirm that MongoDB was ready before starting the Express server.
+- **Case-insensitive unique index with collation:** I learned that adding `{ collation: { locale: 'en', strength: 2 } }` to `bookSchema.index({ author: 1, title: 1 }, { unique: true, ... })` lets MongoDB treat `"Pale Blue Dot"` and `"pale blue dot"` as the same title for an author directly in the database.
+- **Handling a stopped database at startup:** When I accidentally ran `npm run seed` and `npm run dev` before starting Docker Desktop, `connectDB()` in `server/src/db.js` waited only `serverSelectionTimeoutMS: 5000`, printed `connect ECONNREFUSED 127.0.0.1:27017`, and exited with code `1` before calling `app.listen()`. Seeing that fail fast showed me why checking the DB connection before starting the server is so useful.
+- **Running query and count together with `Promise.all`:** In `GET /api/books`, I used `Promise.all` to run the paginated `Book.find(...)` query and `Book.countDocuments(filter)` at the same time, and exposed `X-Total-Count` and `Location` in `cors()` so the React client can read them.
+- **Escaping special characters in search (`q`):** Escaping special regex characters before creating `{ $regex: ..., $options: 'i' }` prevents punctuation like `.` or `(` in a book title search from breaking the query.
 
 ---
 
 ## 7. Challenges Faced
 
-- **Handling partial updates with cross-field validation:** At first, `PATCH /api/books/:id` failed to catch cases where `read` was changed from `true` to `false` while an old `rating` was still saved. Switching from `findByIdAndUpdate` to `findById` -> updating fields -> `save()` solved this cleanly.
-- **Pagination after deleting the last item on a page:** When deleting the only book on page 2, staying on page 2 showed an empty list even though page 1 still had books. I fixed this in the React client by checking if the deleted item was the last one on the current page (`page > 1`) and decreasing `page` by 1 before reloading.
-- **Preventing duplicate authors and orphaned books:** Since MongoDB does not block deleting a referenced document by default, I added an explicit `Book.exists({ author: id })` check in `DELETE /api/authors/:id` to return `409 Conflict` when books still reference that author.
+- **Mongoose `max` validator bug with a function:** At first I wrote `max: [() => new Date().getFullYear(), ...]` in `Author.js` and `Book.js`, and `npm run seed` failed with `Born year cannot be in the future`. I learned that Mongoose's built-in `max` expects a plain number (`new Date().getFullYear()`), not a function, and changing that fixed the seed script right away.
+- **Validating `read` and `rating` together on `PATCH`:** When changing `read` back to `false` on a book that already had a rating, Mongoose did not always re-check `rating` unless `book.markModified('rating')` was called. Loading the book first and calling `markModified('rating')` before `save()` solved this.
+- **Pagination after deleting the last book on a page:** When I deleted the only book left on page 2, staying on page 2 showed an empty list even though page 1 still had books. In `client/src/App.jsx`, checking `books.length === 1 && filters.page > 1` moves back to the previous page automatically.
